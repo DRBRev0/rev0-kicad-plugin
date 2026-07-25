@@ -12,7 +12,10 @@ Au clic :
    connectez, cliquez « Autoriser », et le plugin récupère son jeton API tout seul.
 2. **Suivi par projet** : le plugin pose une clé `"rev0": {"project_uid": "…"}` dans
    le `.kicad_pro` (une fois pour toutes). Toutes les demandes de revue du même
-   projet sont ainsi reliées entre elles dans Rev0.
+   projet sont ainsi reliées entre elles dans Rev0 — y compris celles soumises
+   sans le plugin, via l'upload web d'une archive `.zip` du projet ou d'un lien
+   vers un dépôt GitHub public : Rev0 y retrouve le `.kicad_pro` et son
+   identifiant.
    - **Projet partagé ou copié** : l'identifiant appartient au compte qui l'a soumis
      en premier. Si vous soumettez un projet reçu d'un autre utilisateur (son
      `.kicad_pro` contient donc *son* identifiant), Rev0 en attribue automatiquement
