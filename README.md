@@ -14,7 +14,8 @@ Au clic :
    le `.kicad_pro` (une fois pour toutes). Toutes les demandes de revue du même
    projet sont ainsi reliées entre elles dans Rev0 — y compris celles soumises
    sans le plugin, via l'upload web d'une archive `.zip` du projet ou d'un lien
-   vers un dépôt GitHub public : Rev0 y retrouve le `.kicad_pro` et son
+   vers un dépôt GitHub (public, ou privé avec l’App GitHub Rev0 installée) :
+   Rev0 y retrouve le `.kicad_pro` et son
    identifiant.
    - **Projet partagé ou copié** : l'identifiant appartient au compte qui l'a soumis
      en premier. Si vous soumettez un projet reçu d'un autre utilisateur (son
