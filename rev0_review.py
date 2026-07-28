@@ -14,6 +14,12 @@ Déroulé d'un clic sur le bouton :
   2. Identifiant projet : une clé  "rev0": {"project_uid": "…"}  est posée
      dans le .kicad_pro (une fois pour toutes) afin de relier entre elles
      les demandes de revue successives du même projet.
+  2b. Mémoire connecteurs : les types de connexion saisis lors des revues
+     précédentes (par broche, avec le nom du net au moment de la réponse)
+     sont récupérés du serveur et posés dans le .kicad_pro sous
+     "rev0": {"connectors": …}, puis renvoyés avec la soumission — les
+     broches dont le net n'a pas changé de nom ne sont pas redemandées ;
+     un net renommé fait reposer la question, comme pour une broche neuve.
   3. Un devis est demandé à POST /api/v1/reviews/quote (taille mesurée du
      design → prix en crédits) et la voie est choisie : payante (immédiate)
      si le solde couvre, sinon file gratuite (lente) si disponible —
@@ -44,12 +50,13 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 import webbrowser
 from pathlib import Path
 
-PLUGIN_VERSION = "2.1.0"
+PLUGIN_VERSION = "2.2.0"
 PLUGIN_IDENTIFIER = "fr.drb-conception.rev0"
 DEFAULT_BASE_URL = "https://rev0.drb-conception.fr"
 LEGACY_CONFIG_PATH = Path.home() / ".rev0" / "config.json"
@@ -302,6 +309,87 @@ def ensure_project_uid(
 
 
 # ---------------------------------------------------------------------------
+# Mémoire connecteurs dans le .kicad_pro (clé "rev0.connectors") — même
+# principe que project_uid : les réponses données lors des revues précédentes
+# (type de connexion par broche, avec le NOM DU NET au moment de la réponse)
+# sont posées dans le fichier projet et renvoyées à chaque soumission. Côté
+# Rev0, une broche dont le net garde le même nom n'est pas redemandée ; un
+# net renommé fait reposer la question. Tout est best-effort : sans mémoire,
+# la revue fonctionne comme avant (questions posées dans l'application).
+# ---------------------------------------------------------------------------
+def read_connector_memory(project_file: Path) -> dict:
+    """Mémoire "rev0.connectors" du .kicad_pro ({} si absente/corrompue)."""
+    try:
+        section = read_project_file(project_file).get("rev0")
+    except Rev0Error:
+        return {}
+    memory = section.get("connectors") if isinstance(section, dict) else None
+    return memory if isinstance(memory, dict) else {}
+
+
+def merge_connector_memory(local: dict, server: dict) -> dict:
+    """Fusion broche par broche — le serveur (réponses les plus récentes,
+    saisies dans l'application) gagne ; les entrées seulement locales
+    (projet revu depuis une autre machine, par exemple) sont conservées."""
+    merged = {key: dict(pins) for key, pins in local.items() if isinstance(pins, dict)}
+    for key, pins in server.items():
+        if not isinstance(pins, dict):
+            continue
+        merged.setdefault(key, {})
+        merged[key].update(pins)
+    return merged
+
+
+def write_connector_memory(project_file: Path, memory: dict) -> None:
+    """Pose rev0.connectors dans le .kicad_pro en préservant tout le reste."""
+    data = read_project_file(project_file)
+    if not isinstance(data.get("rev0"), dict):
+        data["rev0"] = {}
+    data["rev0"]["connectors"] = memory
+    try:
+        project_file.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        raise Rev0Error(f"Écriture de {project_file.name} impossible : {error}") from error
+
+
+def sync_connector_memory(
+    base_url: str, token: str, project_uid: str | None, project_file: Path | None
+) -> dict:
+    """Récupère la mémoire connecteurs du serveur, la fusionne avec celle du
+    .kicad_pro, réécrit le fichier si elle a changé, et retourne la mémoire à
+    joindre à la soumission. Best-effort : toute erreur rend la mémoire
+    locale telle quelle (au pire, les questions seront posées)."""
+    local = read_connector_memory(project_file) if project_file else {}
+
+    server: dict = {}
+    if project_uid:
+        try:
+            result = api_request(
+                base_url,
+                "GET",
+                f"/api/v1/projects/{urllib.parse.quote(project_uid, safe='')}/connectors",
+                token=token,
+            )
+            if isinstance(result.get("connectors"), dict):
+                server = result["connectors"]
+        except Rev0Error:
+            pass
+
+    merged = merge_connector_memory(local, server)
+    if project_file and merged != local:
+        try:
+            write_connector_memory(project_file, merged)
+            pin_count = sum(len(pins) for pins in merged.values())
+            print(
+                f"Mémoire connecteurs mise à jour dans {project_file.name} : "
+                f"{pin_count} broche(s) caractérisée(s) mémorisée(s)."
+            )
+        except Rev0Error:
+            pass
+    return merged
+
+
+# ---------------------------------------------------------------------------
 # Collecte et soumission
 # ---------------------------------------------------------------------------
 def collect_schematics(project_dir: Path, project_name: str | None = None) -> list[dict]:
@@ -402,6 +490,7 @@ def submit_review(
     name: str,
     project_uid: str | None,
     lane: str,
+    connector_memory: dict | None = None,
 ) -> dict:
     source_meta = {"plugin": "rev0-kicad", "version": PLUGIN_VERSION, "host": socket.gethostname()}
     if ctx.kicad_version:
@@ -416,6 +505,8 @@ def submit_review(
     }
     if project_uid:
         payload["projectUid"] = project_uid
+    if connector_memory:
+        payload["connectorMemory"] = connector_memory
     return api_request(base_url, "POST", "/api/v1/reviews", payload, token=token)
 
 
@@ -434,6 +525,9 @@ def run(
     project_uid, project_file = ensure_project_uid(
         project_dir, ctx.project_name, force_new=new_project_id
     )
+    # Mémoire connecteurs (serveur + .kicad_pro) jointe à la soumission :
+    # les broches dont le net n'a pas changé de nom ne seront pas redemandées.
+    connector_memory = sync_connector_memory(base_url, token, project_uid, project_file)
 
     files = collect_schematics(project_dir, ctx.project_name)
     if not files:
@@ -445,7 +539,9 @@ def run(
     def quote_and_submit() -> dict:
         lane = choose_lane(base_url, token, files, lane_arg)
         try:
-            return submit_review(base_url, token, ctx, files, name, project_uid, lane)
+            return submit_review(
+                base_url, token, ctx, files, name, project_uid, lane, connector_memory
+            )
         except Rev0HttpError as error:
             # L'état a pu changer entre devis et envoi : messages actionnables.
             if error.status == 402:
@@ -471,6 +567,8 @@ def run(
         save_token(ctx, base_url, None)
         token = browser_login(base_url, ctx, name)
         save_token(ctx, base_url, token)
+        # La synchro mémoire a échoué avec l'ancien jeton : on la rejoue.
+        connector_memory = sync_connector_memory(base_url, token, project_uid, project_file)
         result = quote_and_submit()
 
     # Le serveur fait autorité sur l'identifiant : s'il en renvoie un autre

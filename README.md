@@ -27,13 +27,22 @@ Au clic :
      l'ancien groupe, les prochaines démarrent un nouveau suivi. En CLI :
      `python3 rev0_reset_project.py --project <dossier>` (reset seul) ou
      `python3 rev0_review.py --project <dossier> --new-project-id` (reset + revue).
-3. **Devis avant envoi** : la taille du design (feuilles, composants) est mesurée
+3. **Mémoire des connecteurs** : les types de connexion saisis lors des revues
+   (interface, tension, courant… par broche) ne sont demandés **qu'une fois**.
+   Le plugin les récupère du serveur et les pose dans le `.kicad_pro` sous
+   `"rev0": {"connectors": …}`, **avec le nom du net** de chaque broche au moment
+   de la réponse ; à la soumission suivante, chaque broche dont le net porte
+   toujours le même nom est préremplie automatiquement. **Seul un net renommé
+   (ou une broche nouvellement câblée) refait poser la question.** La mémoire
+   voyage avec le projet (`.kicad_pro`) : l'upload web d'un `.zip` ou d'un lien
+   GitHub en profite aussi.
+4. **Devis avant envoi** : la taille du design (feuilles, composants) est mesurée
    côté serveur et le prix en crédits s'affiche avant la soumission. Deux voies :
    **immédiate** (débite votre solde de crédits, remboursé si la revue échoue) ou
    **file gratuite** (0 crédit, revue lancée à son tour — une seule en attente à la
    fois). Par défaut le plugin choisit l'immédiate si votre solde couvre, sinon la
    file gratuite ; forçable avec `--lane credits|free` en CLI.
-4. **Soumission et retour** : les `*.kicad_sch` du projet sont envoyés à l'API, puis
+5. **Soumission et retour** : les `*.kicad_sch` du projet sont envoyés à l'API, puis
    la page de la revue s'ouvre dans le navigateur — conversion Zener, pauses
    composants inconnus, questions connecteurs et rapport IA s'y suivent en direct.
    En file gratuite, **gardez cette page ouverte** : elle sert de signe de présence
@@ -64,7 +73,9 @@ usage, puis la page de la revue s'ouvre à chaque soumission.
 
 Rappel : si un composant n'est pas encore qualifié par Rev0, la revue est mise en
 pause le temps de le qualifier ; les connecteurs demandent vos réponses
-(interface, tension, courant) dans l'application.
+(interface, tension, courant) dans l'application — **une seule fois** : les
+réponses sont mémorisées dans le `.kicad_pro` avec le nom du net de chaque
+broche, et ne sont redemandées que si le net change de nom.
 
 ### En ligne de commande (sans KiCad)
 
@@ -94,9 +105,10 @@ Les jetons se révoquent dans Rev0, page « Revues de design ».
 |---|---|---|
 | `POST` | `/api/v1/plugin/auth/start` | Ouvre une demande d'autorisation (sans auth) |
 | `POST` | `/api/v1/plugin/auth/poll` | Le plugin récupère son jeton une fois la demande approuvée |
-| `POST` | `/api/v1/reviews` | Crée une revue (`name`, `files[]`, `source`, `projectUid`) — répond `projectUid` (+ `projectUidChanged` si réattribué) |
+| `POST` | `/api/v1/reviews` | Crée une revue (`name`, `files[]`, `source`, `projectUid`, `connectorMemory`) — répond `projectUid` (+ `projectUidChanged` si réattribué) |
 | `GET`  | `/api/v1/reviews` | Liste des revues (`?projectUid=` pour un projet) |
 | `GET`  | `/api/v1/reviews/:id` | Avancement d'une revue |
+| `GET`  | `/api/v1/projects/:uid/connectors` | Mémoire connecteurs du projet (réponses par broche + nom du net) — posée dans le `.kicad_pro` (`rev0.connectors`) |
 
 Authentification des routes `reviews` : `Authorization: Bearer <token>`.
 
